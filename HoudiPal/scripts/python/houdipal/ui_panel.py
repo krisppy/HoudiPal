@@ -62,8 +62,7 @@ TEXT_SECONDARY = "#9BA7B4"
 SUCCESS_FG = "#5CE0A0"
 ERROR_FG = "#FF8B73"
 
-_CODE_SPLIT_RE = re.compile(r"(```(?:python|py)?\s*\n.*?```)", re.DOTALL | re.IGNORECASE)
-_CODE_INNER_RE = re.compile(r"^```(?:python|py)?\s*\n(.*?)```$", re.DOTALL | re.IGNORECASE)
+_FENCE_LINE_RE = re.compile(r"^\s*```([A-Za-z0-9_+-]*)\s*$")
 _BOLD_RE = re.compile(r"\*\*(.+?)\*\*")
 _INLINE_CODE_RE = re.compile(r"`([^`\n]+)`")
 _HEADING_RE = re.compile(r"^\s*#{1,4}\s+(.+)$")
@@ -213,23 +212,41 @@ class QuotaBarWidget(QtWidgets.QWidget):
 
 
 def _split_markdown_blocks(text):
-    """Split markdown into [('text', str) | ('code', str), ...]."""
+    """Split markdown into [('text', str) | ('code', lang, str), ...]."""
     if not text:
         return []
-    parts = _CODE_SPLIT_RE.split(text)
     blocks = []
-    for part in parts:
-        if not part:
-            continue
-        m = _CODE_INNER_RE.match(part.strip())
-        if m:
-            code = m.group(1).strip()
+    in_code = False
+    code_lang = ""
+    buf = []
+
+    def _flush():
+        if not buf:
+            return
+        if in_code:
+            code = "\n".join(buf).strip("\n")
             if code:
-                blocks.append(("code", code))
+                blocks.append(("code", code_lang, code))
         else:
-            cleaned = part.strip()
-            if cleaned:
-                blocks.append(("text", cleaned))
+            txt = "\n".join(buf).strip()
+            if txt:
+                blocks.append(("text", txt))
+
+    for line in str(text).splitlines():
+        m = _FENCE_LINE_RE.match(line)
+        if m:
+            _flush()
+            buf = []
+            if not in_code:
+                in_code = True
+                code_lang = (m.group(1) or "").strip().lower()
+            else:
+                in_code = False
+                code_lang = ""
+            continue
+        buf.append(line)
+
+    _flush()
     return blocks
 
 
@@ -250,12 +267,26 @@ class _IdeasSignals(QtCore.QObject):
 
 
 class CodeBlockWidget(QtWidgets.QFrame):
-    """Dark-slate Python code box with Run in Houdini and Copy buttons."""
+    """Dark-slate code box with Copy and optional Run in Houdini button for Python blocks."""
 
-    def __init__(self, code, on_run_cb, font_size=13, parent=None):
+    def __init__(self, code, on_run_cb=None, font_size=13, lang="python", parent=None):
         super().__init__(parent)
         self.code = code
         self.on_run_cb = on_run_cb
+        lang_low = str(lang or "").strip().lower()
+        if lang_low in ("python", "py"):
+            badge_label = "PYTHON"
+            is_runnable = True
+        elif lang_low in ("vex", "c", "cpp", "vfl"):
+            badge_label = "VEX"
+            is_runnable = False
+        elif not lang_low:
+            is_runnable = ("import hou" in code) or ("hou." in code)
+            badge_label = "PYTHON" if is_runnable else "CODE"
+        else:
+            badge_label = lang_low.upper()
+            is_runnable = False
+
         self.setStyleSheet(
             f"CodeBlockWidget {{ background-color: {BG_CODE}; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 4px; }}"
         )
@@ -266,7 +297,7 @@ class CodeBlockWidget(QtWidgets.QFrame):
 
         header = QtWidgets.QHBoxLayout()
         header.setContentsMargins(0, 0, 0, 0)
-        lbl = QtWidgets.QLabel("PYTHON")
+        lbl = QtWidgets.QLabel(badge_label)
         lbl.setStyleSheet(
             f"color: {CYAN}; font-size: {_scaled_px(10)}px; font-weight: 700; letter-spacing: 1px; background: transparent;"
         )
@@ -278,11 +309,12 @@ class CodeBlockWidget(QtWidgets.QFrame):
         copy_btn.clicked.connect(self._copy_code)
         header.addWidget(copy_btn)
 
-        run_btn = QtWidgets.QPushButton("Run in Houdini")
-        run_btn.setObjectName("PrimaryBtn")
-        run_btn.setFixedHeight(_scaled_px(22))
-        run_btn.clicked.connect(lambda: self.on_run_cb(self.code))
-        header.addWidget(run_btn)
+        if on_run_cb is not None and is_runnable:
+            run_btn = QtWidgets.QPushButton("Run in Houdini")
+            run_btn.setObjectName("PrimaryBtn")
+            run_btn.setFixedHeight(_scaled_px(22))
+            run_btn.clicked.connect(lambda: self.on_run_cb(self.code))
+            header.addWidget(run_btn)
 
         layout.addLayout(header)
 
@@ -349,11 +381,13 @@ class MessageCard(QtWidgets.QFrame):
         if not blocks:
             blocks = [("text", self._raw_text)]
 
-        for kind, content in blocks:
-            if kind == "code" and on_run_cb is not None:
-                self.root_layout.addWidget(CodeBlockWidget(content, on_run_cb, font_size=font_size, parent=self))
+        for blk in blocks:
+            if blk[0] == "code":
+                self.root_layout.addWidget(
+                    CodeBlockWidget(blk[2], on_run_cb=on_run_cb, font_size=font_size, lang=blk[1], parent=self)
+                )
             else:
-                lbl = QtWidgets.QLabel(_markdown_to_html(content))
+                lbl = QtWidgets.QLabel(_markdown_to_html(blk[1]))
                 lbl.setTextFormat(QtCore.Qt.RichText)
                 lbl.setWordWrap(True)
                 lbl.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)

@@ -2,12 +2,12 @@
 
 # HoudiPal — AI Co-Pilot for SideFX Houdini
 
-**HoudiPal** (`v0.2.0`) is an open-source (GPL-3.0), native `PySide6` dockable AI Co-Pilot built directly inside **SideFX Houdini** (`20.5` – `22.0+`). It helps you build, debug, and learn SOPs, DOPs, Pyro, RBD, Vellum, VDBs, and VEX with clean, undoable `hou` node networks and 1-click FX starters.
+**HoudiPal** (`v0.2.1`) is an open-source (GPL-3.0), native `PySide6` dockable AI Co-Pilot built directly inside **SideFX Houdini** (`20.5` – `22.0+`). It helps you build, debug, and learn SOPs, DOPs, Pyro, RBD, Vellum, VDBs, and VEX with clean, undoable `hou` node networks and 1-click FX starters.
 
 > [!NOTE]
 > Looking for the two-way **Blender ↔ Houdini** geometry & VDB bridge? Check out **[Houdini to Blender](https://github.com/krisppy/houdini-to-blender)** — our separate, standalone two-way bridge. **HoudiPal** focuses purely on being a fast, zero-VRAM-overhead in-Houdini AI co-pilot.
 
-## Key Features (`v0.2.0`)
+## Key Features (`v0.2.1`)
 
 - **Local Multi-Chat History (`+ New` & `History`):** Start fresh conversations anytime without losing previous threads. All chats are saved locally as JSON in `<Houdini Prefs>/houdipal_chats/` (no cloud needed) with live search, custom rename, delete, preserved model badges, and runnable Python code blocks.
 - **Custom Instructions & Chat Persona Tag:** Set persistent style, tone, or workflow rules in **Settings**, with automatic or custom persona badge labeling on chat cards (e.g., `HOUDIPAL (Persona)`).
@@ -34,7 +34,7 @@ Note that SideFX restricts `.abc` and `.usdc` export on the free Apprentice tier
 
 ## Installation (Houdini Package)
 
-1. Download `houdipal-v0.2.0.zip` and extract it.
+1. Download `houdipal-v0.2.1.zip` and extract it.
 2. Copy both `HoudiPal.json` and the `HoudiPal/` folder into your Houdini user `packages` directory:
    - **Windows:** `C:\Users\<You>\Documents\houdini22.0\packages\` (or `houdini20.5\packages\`)
    - **macOS:** `~/Library/Preferences/houdini/22.0/packages/`
