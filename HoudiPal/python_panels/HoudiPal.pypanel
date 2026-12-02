@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<pythonPanelDocument>
+  <!-- HoudiPal AI Co-Pilot Python Panel definition for Houdini 20.5 - 22.0+ -->
+  <interface name="houdipal_panel" label="HoudiPal"
+             icon="MISC_python" help_url="">
+    <script><![CDATA[import houdipal.ui_panel as _hp_ui
+
+theHoudiPalPanel = None
+
+def onCreateInterface():
+    global theHoudiPalPanel
+    theHoudiPalPanel = _hp_ui.HoudiPalPanel()
+    return theHoudiPalPanel
+
+def onDestroyInterface():
+    global theHoudiPalPanel
+    if theHoudiPalPanel is not None:
+        try:
+            theHoudiPalPanel.shutdown()
+        except Exception:
+            pass
+        try:
+            theHoudiPalPanel.close()
+        except Exception:
+            pass
+        theHoudiPalPanel = None
+]]></script>
+    <includeInPaneTabMenu menu_position="201" create_separator="false"/>
+  </interface>
+</pythonPanelDocument>

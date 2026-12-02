@@ -1,0 +1,8 @@
+{
+    "env": [
+        {
+            "HOUDIPAL_ROOT": "$HOUDINI_PACKAGE_PATH/HoudiPal"
+        }
+    ],
+    "hpath": "$HOUDIPAL_ROOT"
+}

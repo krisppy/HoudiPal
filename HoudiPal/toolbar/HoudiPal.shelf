@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<shelfDocument>
+  <!-- HoudiPal Shelf & Tools for Houdini 20.5 - 22.0+ -->
+  <toolshelf name="houdipal_shelf" label="HoudiPal">
+    <memberTool name="houdipal_open"/>
+    <memberTool name="houdipal_reload"/>
+  </toolshelf>
+
+  <tool name="houdipal_open" label="HoudiPal" icon="MISC_python">
+    <helpText><![CDATA[Open the HoudiPal AI Co-Pilot floating Python Panel.]]></helpText>
+    <script scriptType="python"><![CDATA[import houdipal
+houdipal.open_floating_panel()
+]]></script>
+  </tool>
+
+  <tool name="houdipal_reload" label="Reload HoudiPal" icon="BUTTONS_reload">
+    <helpText><![CDATA[Hot-reload HoudiPal Python modules without restarting Houdini.]]></helpText>
+    <script scriptType="python"><![CDATA[import houdipal
+houdipal.reload_modules()
+]]></script>
+  </tool>
+</shelfDocument>

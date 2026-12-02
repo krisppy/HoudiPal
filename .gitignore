@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+*$py.class
+*.bak
+_old_*
+.DS_Store
+Thumbs.db
+*.hip
+*.hipnc
+*.hiplc
+*.bgeo
+*.bgeo.sc
+*.vdb
+*.abc
+*.usdc
+*.zip
+houdipal_config.json

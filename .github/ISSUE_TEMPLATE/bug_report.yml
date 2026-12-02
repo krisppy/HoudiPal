@@ -1,0 +1,82 @@
+name: "Bug Report"
+description: "Report a crash, error, or unexpected behavior"
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: input
+    id: addon_version
+    attributes:
+      label: "HoudiPal Version"
+      description: "Which release version are you running?"
+      placeholder: "e.g. v0.2.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: "Component"
+      options:
+        - "HoudiPal C4D Plugin"
+        - "C4D -> Blender Bridge"
+        - "Both"
+    validations:
+      required: true
+  - type: input
+    id: c4d_version
+    attributes:
+      label: "SideFX Houdini Version"
+      description: "Found in SideFX Houdini Help -> About."
+      placeholder: "e.g. 2027.1.0, 2026.0, 2025.2"
+    validations:
+      required: true
+  - type: input
+    id: blender_version
+    attributes:
+      label: "Blender Version (if using Bridge)"
+      description: "Leave blank if the issue is only inside SideFX Houdini."
+      placeholder: "e.g. 5.3.0"
+    validations:
+      required: false
+  - type: input
+    id: ai_provider
+    attributes:
+      label: "AI Provider & Model (if applicable)"
+      description: "Which AI service and model were active?"
+      placeholder: "e.g. Antigravity CLI, OpenRouter, Gemini API"
+    validations:
+      required: false
+  - type: dropdown
+    id: os
+    attributes:
+      label: "Operating System"
+      options:
+        - "Windows"
+        - "macOS"
+    validations:
+      required: true
+  - type: textarea
+    id: what_happened
+    attributes:
+      label: "What happened?"
+      description: "Describe the bug clearly and what you expected to happen instead."
+      placeholder: "When I click X, Y happens instead of Z..."
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: "Steps to reproduce"
+      description: "Minimal steps to reproduce the issue."
+      placeholder: "1. Open ...
+2. Click ...
+3. See error ..."
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: "Console error / Logs / Screenshots"
+      description: "Paste any Python traceback or console output, and drag-and-drop screenshots if helpful."
+      placeholder: "Paste console traceback here..."
+    validations:
+      required: false
