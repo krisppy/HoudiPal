@@ -1,5 +1,6 @@
 """Native PySide6 Python Panel UI for HoudiPal (Houdini 20.5 - 22.0+)."""
 
+from datetime import datetime
 import html
 import os
 import re
@@ -16,9 +17,20 @@ from houdipal.api_client import (
     fetch_openrouter_credits,
     is_cli_provider,
 )
+from houdipal.chat_history import (
+    delete_chat,
+    format_timestamp_short,
+    get_chats_dir,
+    list_chats,
+    load_chat,
+    new_chat,
+    rename_chat,
+    save_chat,
+)
 from houdipal.config import (
     PROVIDERS,
     PROVIDER_DEFAULTS,
+    get_active_persona_tag,
     get_active_provider_settings,
     get_model_for_task,
     get_provider_models,
@@ -428,6 +440,18 @@ class SettingsDialog(QtWidgets.QDialog):
             self.cmb_font.setCurrentIndex(f_idx)
         form.addRow("Chat Font Size:", self.cmb_font)
 
+        self.txt_custom_instructions = QtWidgets.QLineEdit()
+        self.txt_custom_instructions.setPlaceholderText(
+            'Optional style, tone, or rules (e.g. Always reply in "Snoop Dogg" style.)'
+        )
+        self.txt_custom_instructions.setText(str(cfg.get("custom_instructions") or ""))
+        form.addRow("Custom Instructions:", self.txt_custom_instructions)
+
+        self.txt_persona_tag = QtWidgets.QLineEdit()
+        self.txt_persona_tag.setPlaceholderText("Optional badge label (leave blank to auto-detect)")
+        self.txt_persona_tag.setText(str(cfg.get("persona_tag") or ""))
+        form.addRow("Chat Persona Tag:", self.txt_persona_tag)
+
         # Balance / Quota section (shown for ANTIGRAVITY_CLI and OPENROUTER)
         quota_hdr_row = QtWidgets.QHBoxLayout()
         self.btn_refresh_quota = QtWidgets.QPushButton("Refresh Quota")
@@ -635,6 +659,8 @@ class SettingsDialog(QtWidgets.QDialog):
         self.cfg["provider"] = self.cmb_provider.currentData()
         self.cfg["response_style"] = self.cmb_style.currentData()
         self.cfg["chat_font_size"] = int(self.cmb_font.currentData() or 13)
+        self.cfg["custom_instructions"] = self.txt_custom_instructions.text().strip()
+        self.cfg["persona_tag"] = self.txt_persona_tag.text().strip()
         save_config(self.cfg)
         self.accept()
 
@@ -767,13 +793,169 @@ class FXIdeasDialog(QtWidgets.QDialog):
         self.accept()
 
 
+class ChatHistoryDialog(QtWidgets.QDialog):
+    """Local multi-chat history switcher with search, open, rename, delete, and + New Chat."""
+
+    def __init__(self, active_chat_id="", parent=None):
+        super().__init__(parent)
+        self.active_chat_id = str(active_chat_id or "")
+        self.selected_chat_id = ""
+        self.start_new_chat = False
+        self.deleted_active_chat = False
+        self._items = []
+
+        self.setWindowTitle("HoudiPal — Chat History")
+        self.resize(_scaled_px(520), _scaled_px(480))
+
+        root = QtWidgets.QVBoxLayout(self)
+        root.setSpacing(8)
+
+        top_row = QtWidgets.QHBoxLayout()
+        self.txt_search = QtWidgets.QLineEdit()
+        self.txt_search.setPlaceholderText("Search saved chats by title or message...")
+        self.txt_search.textChanged.connect(self._refresh_list)
+        top_row.addWidget(self.txt_search, 1)
+
+        self.btn_new = QtWidgets.QPushButton("+ New Chat")
+        self.btn_new.setObjectName("PrimaryBtn")
+        self.btn_new.clicked.connect(self._on_new_chat)
+        top_row.addWidget(self.btn_new)
+        root.addLayout(top_row)
+
+        self.list_widget = QtWidgets.QListWidget()
+        self.list_widget.setAlternatingRowColors(False)
+        self.list_widget.setSpacing(2)
+        self.list_widget.itemSelectionChanged.connect(self._update_buttons)
+        self.list_widget.itemDoubleClicked.connect(lambda _item: self._on_open())
+        root.addWidget(self.list_widget, 1)
+
+        btn_row = QtWidgets.QHBoxLayout()
+        self.btn_open = QtWidgets.QPushButton("Open")
+        self.btn_open.setObjectName("PrimaryBtn")
+        self.btn_open.clicked.connect(self._on_open)
+        btn_row.addWidget(self.btn_open)
+
+        self.btn_rename = QtWidgets.QPushButton("Rename")
+        self.btn_rename.clicked.connect(self._on_rename)
+        btn_row.addWidget(self.btn_rename)
+
+        self.btn_delete = QtWidgets.QPushButton("Delete")
+        self.btn_delete.clicked.connect(self._on_delete)
+        btn_row.addWidget(self.btn_delete)
+
+        btn_row.addStretch(1)
+
+        btn_close = QtWidgets.QPushButton("Close")
+        btn_close.clicked.connect(self.reject)
+        btn_row.addWidget(btn_close)
+        root.addLayout(btn_row)
+
+        self.lbl_folder = QtWidgets.QLabel(f"Local folder: {get_chats_dir()}")
+        self.lbl_folder.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: {_scaled_px(10)}px;")
+        self.lbl_folder.setWordWrap(True)
+        root.addWidget(self.lbl_folder)
+
+        self._refresh_list()
+
+    def _current_entry(self):
+        row = self.list_widget.currentRow()
+        if 0 <= row < len(self._items):
+            return self._items[row]
+        return None
+
+    def _update_buttons(self):
+        has_sel = self._current_entry() is not None
+        self.btn_open.setEnabled(has_sel)
+        self.btn_rename.setEnabled(has_sel)
+        self.btn_delete.setEnabled(has_sel)
+
+    def _refresh_list(self, select_id=None):
+        target_id = select_id if select_id is not None else (
+            self._current_entry()["id"] if self._current_entry() else self.active_chat_id
+        )
+        query = self.txt_search.text().strip()
+        self._items = list_chats(query=query)
+        self.list_widget.clear()
+
+        select_row = 0 if self._items else -1
+        for idx, entry in enumerate(self._items):
+            is_active = entry["id"] == self.active_chat_id
+            active_tag = " [Active]" if is_active else ""
+            ts_str = format_timestamp_short(entry.get("updated_at", ""))
+            cnt = int(entry.get("message_count") or 0)
+            preview = entry.get("preview") or ""
+            line1 = f"{entry['title']}{active_tag}"
+            line2 = f"{ts_str} · {cnt} msg{'s' if cnt != 1 else ''}"
+            if preview:
+                line2 += f" · {preview}"
+            item = QtWidgets.QListWidgetItem(f"{line1}\n{line2}")
+            item.setData(QtCore.Qt.UserRole, entry["id"])
+            if is_active:
+                font = item.font()
+                font.setBold(True)
+                item.setFont(font)
+            self.list_widget.addItem(item)
+            if entry["id"] == target_id:
+                select_row = idx
+
+        if select_row >= 0:
+            self.list_widget.setCurrentRow(select_row)
+        self._update_buttons()
+
+    def _on_new_chat(self):
+        self.start_new_chat = True
+        self.accept()
+
+    def _on_open(self):
+        entry = self._current_entry()
+        if not entry:
+            return
+        self.selected_chat_id = entry["id"]
+        self.accept()
+
+    def _on_rename(self):
+        entry = self._current_entry()
+        if not entry:
+            return
+        new_title, ok = QtWidgets.QInputDialog.getText(
+            self,
+            "Rename Chat",
+            "Chat title:",
+            QtWidgets.QLineEdit.Normal,
+            entry["title"],
+        )
+        if ok and new_title.strip():
+            rename_chat(entry["id"], new_title.strip())
+            self._refresh_list(select_id=entry["id"])
+
+    def _on_delete(self):
+        entry = self._current_entry()
+        if not entry:
+            return
+        ans = QtWidgets.QMessageBox.question(
+            self,
+            "Delete Chat",
+            f"Delete saved chat \"{entry['title']}\"?",
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+            QtWidgets.QMessageBox.No,
+        )
+        if ans != QtWidgets.QMessageBox.Yes:
+            return
+        if delete_chat(entry["id"]):
+            if entry["id"] == self.active_chat_id:
+                self.deleted_active_chat = True
+            self._refresh_list(select_id="")
+
+
 class HoudiPalPanel(QtWidgets.QWidget):
     """Main dockable PySide6 AI Co-Pilot panel for SideFX Houdini."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.cfg = load_config()
-        self.history = []  # [{"role": "user"|"assistant", "content": str}]
+        self._active_chat = new_chat()
+        self._chat_persisted = False
+        self.history = []  # [{"role": "user"|"assistant", "content": str, "meta": str, "kind": str, "timestamp": str}]
         self._busy = False
         self._stop_event = None
         self._stream_card = None
@@ -788,6 +970,7 @@ class HoudiPalPanel(QtWidgets.QWidget):
         self._signals.quota_loaded.connect(self._on_quota_loaded)
 
         self._build_ui()
+        self._restore_last_chat()
         self._refresh_header()
         self._refresh_quota()
 
@@ -817,6 +1000,16 @@ class HoudiPalPanel(QtWidgets.QWidget):
         btn_row = QtWidgets.QHBoxLayout()
         btn_row.setSpacing(5)
 
+        self.btn_new_chat = QtWidgets.QPushButton("+ New")
+        self.btn_new_chat.setToolTip("Start a new chat (current chat is saved in History)")
+        self.btn_new_chat.clicked.connect(self._start_new_chat)
+        btn_row.addWidget(self.btn_new_chat)
+
+        self.btn_history = QtWidgets.QPushButton("History")
+        self.btn_history.setToolTip("Browse, search, rename, or delete saved chats")
+        self.btn_history.clicked.connect(self._open_history)
+        btn_row.addWidget(self.btn_history)
+
         self.btn_starters = QtWidgets.QPushButton("FX Starters ▾")
         self.btn_starters.setObjectName("PrimaryBtn")
         starters_menu = QtWidgets.QMenu(self.btn_starters)
@@ -833,10 +1026,6 @@ class HoudiPalPanel(QtWidgets.QWidget):
         self.btn_settings = QtWidgets.QPushButton("Settings")
         self.btn_settings.clicked.connect(self._open_settings)
         btn_row.addWidget(self.btn_settings)
-
-        self.btn_clear = QtWidgets.QPushButton("Clear")
-        self.btn_clear.clicked.connect(self._clear_chat)
-        btn_row.addWidget(self.btn_clear)
 
         btn_row.addStretch(1)
         hdr_layout.addLayout(btn_row)
@@ -923,11 +1112,6 @@ class HoudiPalPanel(QtWidgets.QWidget):
 
         cl.addLayout(opt_row)
         root.addWidget(comp)
-
-        self._add_info_banner(
-            "HoudiPal ready. Use FX Starters for instant Pyro/RBD/Vellum/VDB networks, or ask a question below.",
-            CYAN,
-        )
 
     def eventFilter(self, obj, event):
         if obj in (self.txt_input, self.txt_input.viewport()) and event.type() == QtCore.QEvent.MouseButtonPress:
@@ -1040,16 +1224,127 @@ class HoudiPalPanel(QtWidgets.QWidget):
         card.set_content(text, font_size=int(self.cfg.get("chat_font_size") or 13))
         self._insert_card(card)
 
-    def _clear_chat(self):
-        if self._busy:
-            return
-        self.history.clear()
+    def _clear_feed_widgets(self):
         while self.feed_layout.count() > 1:
             item = self.feed_layout.takeAt(0)
             w = item.widget()
             if w is not None:
                 w.deleteLater()
-        self._add_info_banner("Chat cleared.")
+
+    def _restore_last_chat(self):
+        last_id = str(self.cfg.get("last_chat_id") or "").strip()
+        if last_id:
+            loaded = load_chat(last_id)
+            if loaded is not None:
+                self._active_chat = loaded
+                self._chat_persisted = True
+                self.history = list(loaded.get("messages") or [])
+                self._render_loaded_chat()
+                return
+        self._add_info_banner(
+            "HoudiPal ready. Use FX Starters for instant Pyro/RBD/Vellum/VDB networks, or ask a question below.",
+            CYAN,
+        )
+
+    def _render_loaded_chat(self):
+        self._clear_feed_widgets()
+        font_sz = int(self.cfg.get("chat_font_size") or 13)
+        if not self.history:
+            self._add_info_banner(
+                "HoudiPal ready. Use FX Starters for instant Pyro/RBD/Vellum/VDB networks, or ask a question below.",
+                CYAN,
+            )
+            return
+
+        for msg in self.history:
+            role = str(msg.get("role") or "assistant").lower()
+            kind = str(msg.get("kind") or "message")
+            content = str(msg.get("content") or "")
+            meta = str(msg.get("meta") or "").strip()
+
+            if role == "user":
+                card = MessageCard("YOU", badge_color=AMBER, is_user=True, parent=self.feed_container)
+                card.set_content(content, font_size=font_sz)
+                self._insert_card(card)
+            elif kind == "exec_ok":
+                card = MessageCard("HOUDINI • EXECUTED", badge_color=SUCCESS_FG, parent=self.feed_container)
+                card.setStyleSheet(
+                    "MessageCard { background-color: rgba(40, 140, 80, 0.18); border: 1px solid rgba(92, 224, 160, 0.35); border-radius: 5px; }"
+                )
+                card.set_content(content, font_size=font_sz)
+                self._insert_card(card)
+            elif kind == "exec_err":
+                card = MessageCard("HOUDINI • SCRIPT ERROR", badge_color=ERROR_FG, parent=self.feed_container)
+                card.setStyleSheet(
+                    "MessageCard { background-color: rgba(190, 60, 50, 0.20); border: 1px solid rgba(255, 139, 115, 0.35); border-radius: 5px; }"
+                )
+                card.set_content(content, font_size=font_sz)
+                self._insert_card(card)
+            elif kind == "info":
+                self._add_info_banner(content, color=CYAN)
+            else:
+                persona = str(msg.get("persona") or "").strip()
+                badge = self._assistant_badge(meta=meta, persona=persona)
+                card = MessageCard(badge, badge_color=CYAN, is_user=False, parent=self.feed_container)
+                card.set_content(content, on_run_cb=self._run_script, font_size=font_sz)
+                self._insert_card(card)
+        self._scroll_to_bottom()
+
+    @staticmethod
+    def _assistant_badge(meta="", persona=""):
+        base = f"HOUDIPAL ({persona})" if persona else "HOUDIPAL"
+        return f"{base} • {meta}" if meta else base
+
+    def _persist_active_chat(self):
+        self._active_chat["messages"] = list(self.history)
+        save_chat(self._active_chat)
+        self._chat_persisted = True
+        if self.cfg.get("last_chat_id") != self._active_chat["id"]:
+            self.cfg["last_chat_id"] = self._active_chat["id"]
+            save_config(self.cfg)
+
+    def _start_new_chat(self, banner_text="Started a new chat. Previous conversations are saved in History."):
+        if self._busy:
+            return
+        if self.history:
+            self._persist_active_chat()
+        self._active_chat = new_chat()
+        self._chat_persisted = False
+        self.history.clear()
+        if self.cfg.get("last_chat_id"):
+            self.cfg["last_chat_id"] = ""
+            save_config(self.cfg)
+        self._clear_feed_widgets()
+        self._add_info_banner(banner_text)
+
+    def _open_history(self):
+        if self._busy:
+            return
+        if self.history:
+            self._persist_active_chat()
+        dlg = ChatHistoryDialog(active_chat_id=self._active_chat.get("id", ""), parent=self)
+        res = dlg.exec()
+        if dlg.start_new_chat:
+            self._start_new_chat()
+            return
+        if res == QtWidgets.QDialog.Accepted and dlg.selected_chat_id:
+            loaded = load_chat(dlg.selected_chat_id)
+            if loaded is not None:
+                self._active_chat = loaded
+                self._chat_persisted = True
+                self.history = list(loaded.get("messages") or [])
+                self.cfg["last_chat_id"] = loaded["id"]
+                save_config(self.cfg)
+                self._render_loaded_chat()
+                return
+        if dlg.deleted_active_chat:
+            self._active_chat = new_chat()
+            self._chat_persisted = False
+            self.history.clear()
+            self.cfg["last_chat_id"] = ""
+            save_config(self.cfg)
+            self._clear_feed_widgets()
+            self._add_info_banner("Active chat was deleted. Started a new chat.")
 
     def _open_settings(self):
         dlg = SettingsDialog(self.cfg, cached_meter=self._cached_meter, parent=self)
@@ -1075,6 +1370,7 @@ class HoudiPalPanel(QtWidgets.QWidget):
     def _run_script(self, code):
         ok, out_txt, tb_txt = execute_houdini_script(code)
         font_sz = int(self.cfg.get("chat_font_size") or 13)
+        now_ts = datetime.now().isoformat(timespec="seconds")
         if ok:
             msg = out_txt if out_txt else "Script executed successfully in Houdini."
             card = MessageCard("HOUDINI • EXECUTED", badge_color=SUCCESS_FG, parent=self.feed_container)
@@ -1083,6 +1379,7 @@ class HoudiPalPanel(QtWidgets.QWidget):
             )
             card.set_content(msg, font_size=font_sz)
             self._insert_card(card)
+            self.history.append({"role": "assistant", "content": msg, "meta": "Executed", "kind": "exec_ok", "timestamp": now_ts})
         else:
             card = MessageCard("HOUDINI • SCRIPT ERROR", badge_color=ERROR_FG, parent=self.feed_container)
             card.setStyleSheet(
@@ -1095,6 +1392,9 @@ class HoudiPalPanel(QtWidgets.QWidget):
             fix_btn.clicked.connect(lambda _=False, c=code, tb=err_body: self._ask_ai_to_fix(c, tb))
             card.root_layout.addWidget(fix_btn, 0, QtCore.Qt.AlignRight)
             self._insert_card(card)
+            self.history.append({"role": "assistant", "content": err_body, "meta": "Script Error", "kind": "exec_err", "timestamp": now_ts})
+        if self._chat_persisted or self.history:
+            self._persist_active_chat()
 
     def _ask_ai_to_fix(self, code, tb_text):
         prompt = (
@@ -1123,7 +1423,14 @@ class HoudiPalPanel(QtWidgets.QWidget):
         user_card.set_content(user_text, font_size=font_sz)
         self._insert_card(user_card)
 
-        self.history.append({"role": "user", "content": user_text})
+        self.history.append({
+            "role": "user",
+            "content": user_text,
+            "meta": "",
+            "kind": "message",
+            "timestamp": datetime.now().isoformat(timespec="seconds"),
+        })
+        self._persist_active_chat()
 
         use_vision = self.chk_vision.isChecked()
         if use_vision:
@@ -1156,11 +1463,14 @@ class HoudiPalPanel(QtWidgets.QWidget):
             allow_handoff = has_distinct_code
 
         self._set_busy(True)
-        self._start_stream_card("HOUDIPAL • THINKING...")
+        persona = get_active_persona_tag(self.cfg)
+        self._start_stream_card(self._assistant_badge("THINKING...", persona=persona))
         self._dispatch_request(task, route_mode, allow_handoff, scene_ctx, img_path)
 
     def _set_busy(self, busy):
         self._busy = busy
+        self.btn_new_chat.setEnabled(not busy)
+        self.btn_history.setEnabled(not busy)
         if busy:
             self._stop_event = threading.Event()
             self.btn_send.setText("Stop")
@@ -1186,16 +1496,23 @@ class HoudiPalPanel(QtWidgets.QWidget):
 
     def _dispatch_request(self, task, route_mode, allow_handoff, scene_ctx, img_path):
         provider, base_url, api_key, model, role_label = get_model_for_task(self.cfg, task)
+        custom_inst = str(self.cfg.get("custom_instructions") or "").strip()
         sys_msg = build_system_message(
             scene_context_text=scene_ctx,
             response_style=self.cfg.get("response_style", "balanced"),
             route_mode=route_mode,
             allow_handoff=allow_handoff,
+            custom_instructions=custom_inst,
         )
 
         messages = [{"role": "system", "content": sys_msg}]
-        for item in self.history[-12:]:
-            messages.append(dict(item))
+        chat_turns = [
+            {"role": item["role"], "content": item["content"]}
+            for item in self.history
+            if item.get("role") in ("user", "assistant") and item.get("kind", "message") == "message"
+        ]
+        for item in chat_turns[-12:]:
+            messages.append(item)
         if img_path and os.path.isfile(img_path) and messages[-1]["role"] == "user":
             messages[-1] = {
                 "role": "user",
@@ -1230,6 +1547,7 @@ class HoudiPalPanel(QtWidgets.QWidget):
                         response_style=self.cfg.get("response_style", "balanced"),
                         route_mode="script",
                         allow_handoff=False,
+                        custom_instructions=custom_inst,
                     )
                     s_msgs = [{"role": "system", "content": s_sys}] + messages[1:]
                     s_latest = [""]
@@ -1268,12 +1586,22 @@ class HoudiPalPanel(QtWidgets.QWidget):
 
     def _on_stream_finished(self, full_text, role_label, model_name, _route_mode):
         self._set_busy(False)
+        persona = get_active_persona_tag(self.cfg)
+        meta_str = f"{role_label} · {model_name}"
         if self._stream_card is not None:
-            self._stream_card.badge_lbl.setText(f"HOUDIPAL • {role_label} · {model_name}")
+            self._stream_card.badge_lbl.setText(self._assistant_badge(meta_str, persona=persona))
             font_sz = int(self.cfg.get("chat_font_size") or 13)
             self._stream_card.set_content(full_text or "(empty response)", on_run_cb=self._run_script, font_size=font_sz)
         if full_text:
-            self.history.append({"role": "assistant", "content": full_text})
+            self.history.append({
+                "role": "assistant",
+                "content": full_text,
+                "meta": meta_str,
+                "persona": persona,
+                "kind": "message",
+                "timestamp": datetime.now().isoformat(timespec="seconds"),
+            })
+            self._persist_active_chat()
         self._stream_card = None
         self._stream_label = None
         self._scroll_to_bottom()

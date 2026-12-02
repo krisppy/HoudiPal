@@ -78,11 +78,16 @@ def build_system_message(
     response_style="balanced",
     route_mode="auto",
     allow_handoff=False,
+    custom_instructions="",
 ):
-    """Combine base HoudiPal system prompt, response style, routing mode, and scene context."""
+    """Combine base HoudiPal system prompt, response style, routing mode, custom instructions, and scene context."""
     style_key = str(response_style or "balanced").lower()
     style_line = RESPONSE_STYLE_INSTRUCTIONS.get(style_key, RESPONSE_STYLE_INSTRUCTIONS["balanced"])
     parts = [SYSTEM_PROMPT, style_line]
+
+    ci = str(custom_instructions or "").strip()
+    if ci:
+        parts.append(f"User's custom instructions: {ci}")
 
     mode = str(route_mode or "auto").lower()
     if mode == "script":

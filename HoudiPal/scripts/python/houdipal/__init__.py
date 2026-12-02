@@ -2,14 +2,21 @@
 
 import importlib
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 APP_NAME = "HoudiPal"
 
 
 def reload_modules():
     """Hot-reload all HoudiPal Python modules in dependency order."""
+    import sys
+
+    root_mod = sys.modules.get("houdipal")
+    if root_mod is not None:
+        importlib.reload(root_mod)
+
     module_names = (
         "houdipal.config",
+        "houdipal.chat_history",
         "houdipal.api_client",
         "houdipal.prompts",
         "houdipal.context_hou",

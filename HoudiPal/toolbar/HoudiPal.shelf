@@ -15,7 +15,8 @@ houdipal.open_floating_panel()
 
   <tool name="houdipal_reload" label="Reload HoudiPal" icon="BUTTONS_reload">
     <helpText><![CDATA[Hot-reload HoudiPal Python modules without restarting Houdini.]]></helpText>
-    <script scriptType="python"><![CDATA[import houdipal
+    <script scriptType="python"><![CDATA[import importlib, houdipal
+importlib.reload(houdipal)
 houdipal.reload_modules()
 ]]></script>
   </tool>
